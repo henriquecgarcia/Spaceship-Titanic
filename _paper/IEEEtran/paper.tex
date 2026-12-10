@@ -1,0 +1,829 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+% The preceding line is only needed to identify funding in the first footnote. If that is unneeded, please comment it out.
+\usepackage[T1]{fontenc}
+% babel removed: the paper is entirely in English, and babel's English captions
+% replace IEEEtran's "Fig." and "TABLE" labels with "Figure" and "Table".
+\usepackage{cite}
+\usepackage{url}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{tabularx}
+\usepackage{csquotes}
+\usepackage{xcolor}
+% subfig with caption=false is the IEEE-recommended way to build subfigures;
+% subcaption loads caption.sty, which overrides IEEEtran's caption formatting.
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage[colorlinks=true, allcolors=black]{hyperref}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+\begin{document}
+
+\title{Evaluation of Preprocessing and Machine Learning Techniques in the Spaceship Titanic Competition}
+
+\author{\IEEEauthorblockN{Henrique Campanha Garcia}
+\IEEEauthorblockA{\textit{Institute of Science and Technology (ICT)} \\
+\textit{Federal University of São Paulo (UNIFESP)} \\
+São José dos Campos, SP, Brazil \\
+henrique.garcia@unifesp.br}}
+
+\maketitle
+
+\begin{abstract}
+    This study evaluates feature engineering and missing-value handling for predicting passenger transport in Kaggle's Spaceship Titanic competition. Experiments with TabPFN, H2O AutoML, FLAML, and AutoGluon explored retaining missing values, dropping incomplete training records, and applying group-based or model-based imputation. TabPFN with engineered features and no imputation achieved the highest public leaderboard accuracy ($0.81552$). AutoGluon achieved the highest public score among the AutoML frameworks ($0.80617$) using imputed data. Longer AutoGluon runs improved local validation accuracy in the revised experiments, while public leaderboard gains varied across historical configurations. Differences in validation splits and feature sets, together with possible leakage from preprocessing before splitting, limit the attribution of gains to individual choices. These results identify TabPFN without imputation as a baseline for future comparisons using shared, group-aware validation splits.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AutoML, missing data, imputation, TabPFN, tabular classification, Spaceship Titanic
+\end{IEEEkeywords}
+
+\section{Introduction}
+\label{sec:introduction}
+The \textit{Spaceship Titanic} competition, hosted on Kaggle~\cite{kaggle2026spaceship}, poses a binary classification problem in which participants must predict which passengers of a fictional spaceship were transported to another dimension following an incident during their journey.
+
+Passenger records include personal and travel information, cabin location, and onboard expenses. Missing values and the coexistence of categorical and numerical features motivate the investigation of different data preparation and predictive modeling strategies.
+
+This study investigates preprocessing, missing-value imputation, and machine learning algorithms, including automated machine learning (AutoML) tools. Performance is assessed using local validation accuracy and public Kaggle scores, which are analyzed separately.
+
+\section{Dataset Description and Theoretical Background}
+\label{sec:dataset}
+\label{sec:theoretical_foundation}
+The competition provides 8,693 labeled training records and 4,277 unlabeled test records, as well as a sample submission file. The binary target, \texttt{Transported}, indicates whether a passenger was transported to another dimension. The training set contains 4,378 positive (50.36\%) and 4,315 negative (49.64\%) examples, indicating approximately balanced classes. The sample submission provides an all-false reference with a public score of 0.49310.
+
+\subsection{Dataset Features}
+\label{subsec:variables}
+
+The train and test datasets contain 13 features, as described in Table~\ref{tab:variables}. The features include personal information, travel details, and onboard expenses.
+
+\begin{table}[ht]
+	\centering
+	\caption{Description of the features in the Spaceship Titanic dataset}
+	\label{tab:variables}
+	\begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}p{0.48\columnwidth}>{\raggedright\arraybackslash}X@{}}
+		\hline
+		\textbf{Feature} & \textbf{Description} \\ \hline
+		PassengerId & Passenger and Group Identifier \\
+		HomePlanet & Boarding Planet \\
+		CryoSleep & Whether the passenger used a cryo-sleep chamber \\
+		Cabin & Cabin data, including deck, number, and side \\
+		Destination & Travel destination \\
+		Age & Passenger's age \\
+		VIP & Whether the passenger is a VIP \\
+		RoomService, FoodCourt,\newline ShoppingMall, Spa, VRDeck & Onboard expenses \\
+		Name & First and last name of the passenger \\
+		\hline
+	\end{tabularx}
+\end{table}
+
+\subsection{Missing Values}
+\label{subsec:missing_values}
+\label{subsec:missing_data}
+\label{subsec:missing_values_theory}
+
+During the analysis of the dataset, it was observed that several features contain missing values in varying proportions. The presence of missing values is a common challenge in data analysis and can impact the training, evaluation, and predictive performance of machine learning models.
+
+According to Little and Rubin~\cite{little2019missing}, missing data mechanisms can be classified into three categories: \textit{Missing Completely at Random} (MCAR), \textit{Missing at Random} (MAR), and \textit{Missing Not at Random} (MNAR). These mechanisms are relevant when selecting appropriate strategies for handling missing values, as different mechanisms may require different approaches.
+
+One approach to handling missing values consists of removing incomplete records. However, this strategy may reduce the amount of available data and introduce bias, depending on the underlying missing data mechanism. Alternatively, imputation techniques can be employed to estimate missing values based on the available information.
+
+Imputation techniques range from statistical approaches, such as mean, median, and mode imputation, to machine learning-based methods that exploit relationships between observed features to estimate missing values through classification or regression models.
+
+In addition to explicit imputation, some machine learning models can handle missing values directly. Hollmann et al.~\cite{hollmann2025tabpfn} present TabPFN, a transformer-based foundation model for tabular data that learns to handle missing values during its pre-training on synthetic datasets.
+
+In this study, different strategies for handling missing values were investigated, including retaining missing values, removing incomplete records, group-based imputation, and machine learning-based imputation.
+
+Group-based imputation exploits relationships among passengers belonging to the same travel group, estimating missing values using available information within each group. Machine learning-based imputation, in contrast, employs classification and regression models to estimate missing categorical and numerical values, respectively, based on other available features.
+
+These strategies were evaluated in conjunction with classification models to investigate whether explicitly imputing missing values could improve predictive performance compared with retaining them in the original dataset.
+
+
+\subsection{Classification Algorithms}
+\label{subsec:classification_algorithms}
+Supervised classification algorithms learn relationships between input features and a target variable from labeled observations. Approaches to tabular classification include tree-based methods, ensembles, and neural architectures.
+
+\subsubsection{XGBoost}
+XGBoost, proposed by Chen and Guestrin~\cite{chen2016xgboost}, is a tree-based gradient boosting system. It builds successive models to reduce the errors of previous models and incorporates regularization and computational optimizations for classification and regression.
+
+\subsubsection{TabPFN}
+The \textit{Tabular Prior-data Fitted Network} (TabPFN)~\cite{hollmann2025tabpfn} is a foundation model for supervised learning on tabular data. Unlike conventional models whose parameters are trained from scratch for each dataset, TabPFN uses knowledge acquired through pre-training on synthetic tasks. It performs inference on new datasets without conventional retraining of all its parameters and provides an alternative for relatively small tabular datasets. Its classification and regression capabilities also enable model-based imputation.
+
+\subsection{Automated Machine Learning}
+\label{subsec:automl_theory}
+Automated machine learning (AutoML) automates stages of predictive modeling, including algorithm selection, hyperparameter optimization, and, depending on the tool, preprocessing and model ensembling. Its performance depends on the data and available computational resources.
+
+\subsubsection{H2O AutoML}
+LeDell and Poirier~\cite{ledell2020h2o} present H2O AutoML, which automates the training and evaluation of multiple algorithms, including tree-based models and ensembles. It ranks models by performance and supports resource and time limits.
+
+\subsubsection{FLAML}
+FLAML (Fast and Lightweight AutoML)~\cite{wang2021flaml} seeks effective model configurations while accounting for the computational cost of evaluating algorithms and hyperparameters.
+
+\subsubsection{AutoGluon}
+AutoGluon-Tabular~\cite{erickson2020autogluon} automates modeling for structured data and combines predictions through techniques such as bagging and stacking, exploiting complementary properties of individual models.
+
+\subsection{Model Validation and Evaluation}
+\label{subsec:model_evaluation_theory}
+Supervised models should be evaluated using observations not employed in model fitting. Kohavi~\cite{kohavi1995crossvalidation} discusses cross-validation and resampling methods for performance estimation and model selection. For binary classification, accuracy is defined as
+\begin{equation}
+    \mathrm{Accuracy} = \frac{TP+TN}{TP+TN+FP+FN},
+    \label{eq:accuracy}
+\end{equation}
+where $TP$, $TN$, $FP$, and $FN$ denote true positives, true negatives, false positives, and false negatives, respectively.
+
+Data leakage occurs when information that should be unavailable during training influences model development or evaluation. Kapoor and Narayanan~\cite{kapoor2023leakage} discuss its effects on reproducibility and overly optimistic performance estimates. Consequently, data-dependent preprocessing, including model-based imputation, should be fitted without access to observations reserved for validation.
+
+\section{Methodology}
+\label{sec:methodology}
+The methodology comprises data preparation, feature engineering, missing-value handling, and classifier training. Experiments were developed incrementally using original, partially processed, and imputed data to investigate transformations and training configurations.
+
+\subsection{Data Preparation and Feature Engineering}
+\label{subsec:feature_engineering}
+Training and test records were combined for selected feature engineering operations. An auxiliary attribute, \texttt{\_origin}, identified the source of each record and enabled subsequent separation. Additional features were derived from travel groups, presumed family relationships, cabin location, and expenses.
+
+\subsubsection{Travel Group Identification}
+The \texttt{PassengerId} follows the format \texttt{gggg\_pp}, where \texttt{gggg} identifies the travel group and \texttt{pp} the passenger's position within it. These components were separated into \texttt{GroupId} and \texttt{GroupPosition}. The following features were derived:
+\begin{itemize}
+    \item \texttt{GroupSize}: number of passengers in the travel group;
+    \item \texttt{IsAlone}: whether the group contains only one passenger;
+    \item \texttt{GroupMeanAge}: mean of the known ages within the group.
+\end{itemize}
+When no ages are known, the group mean remains missing. These features complement individual passenger information with group characteristics.
+
+\subsubsection{Presumed Family Identification}
+The \texttt{Name} attribute was separated into first name and surname. Passengers sharing both a surname and travel group were treated as members of a presumed family, identified by \texttt{FamilyId}. Additional features included:
+\begin{itemize}
+    \item \texttt{SurnameSize}: number of passengers sharing a surname;
+    \item \texttt{SurnameGroupSize}: number sharing both surname and travel group;
+    \item \texttt{FamilyMeanAge}: mean of known ages within the presumed family.
+\end{itemize}
+These groups represent an approximation rather than confirmed family relationships, since the dataset does not provide explicit kinship information.
+
+\subsubsection{Cabin Information}
+The \texttt{Cabin} attribute follows the format \texttt{deck/num/side}, where \texttt{deck} is a letter, \texttt{num} an integer, and \texttt{side} either \texttt{P} (port) or \texttt{S} (starboard). To simplify processing, it was decomposed into three attributes: \texttt{RoomDeck}, \texttt{RoomNumber}, and \texttt{RoomSideIsStarboard}, the last being a Boolean indicating whether the cabin is on the starboard side.
+
+\subsubsection{Expense Aggregation}
+For the onboard expenses, the original five (\texttt{RoomService}, \texttt{FoodCourt}, \texttt{ShoppingMall}, \texttt{Spa}, and \texttt{VRDeck}) were aggregated into a single attribute, \texttt{PersonalExpenses}. This aggregation simplifies the representation of passenger expenses and reduces the dimensionality of the feature space. The aggregation is given by
+\begin{equation}
+    E_i = \sum_{j=1}^{5} \tilde{x}_{ij},
+    \label{eq:personal_expenses}
+\end{equation}
+where $E_i$ is the sum of known expenses for passenger $i$, and $\tilde{x}_{ij}$ denotes the recorded expense in category $j$, with missing values treated as zero for this calculation.
+
+When one or more expense categories are missing, a Boolean indicator, \texttt{HasUnknownExpenses}, was created to flag the presence of missing expense data. This feature captures the uncertainty associated with incomplete expense records and may provide additional information for predictive modeling.
+
+When group or presumed family information is available, the known expenses of all members were aggregated into \texttt{GroupExpenses} and \texttt{FamilyExpenses}, respectively. These aggregates provide a broader perspective on the financial behavior of passengers within the same travel group or presumed family. As with individual expenses, if one or more expense categories are missing, the corresponding Boolean indicators \texttt{GroupHasUnknownExpenses} and \texttt{FamilyHasUnknownExpenses} were created to flag the presence of missing expense data within the group or family.
+
+\subsection{Missing-Value Handling}
+\label{subsec:missing_values_methodology}
+
+The experiments considered three main approaches to handling missing values: preserving them, removing incomplete records, and estimating unknown values from available information. All imputation strategies were applied to the same original dataset, excluding the target variable (\texttt{Transported}) from the imputer inputs to prevent target leakage.
+
+\subsubsection{Preservation and Removal of Records}
+
+The first approach retained missing values when supported by the classifier. In the second approach, training records with one or more missing values were removed using \texttt{dropna()}, allowing the models to be trained exclusively on complete observations.
+
+The second approach reduces the number of available samples and may alter the underlying data distribution, potentially making the resulting training and validation subsets less representative of the original dataset when using an $80:20$ train-validation split.
+
+Incomplete records could not be removed from the test set, since the Kaggle submission format requires predictions for all test passengers. Consequently, models trained exclusively on complete records were required to make predictions on potentially incomplete observations. This difference between training and inference conditions may affect predictive performance and generalization.
+
+\subsubsection{Group-Based Imputation}
+
+Group-based imputation was based on the assumption that passengers within the same travel group may share similar characteristics, such as \texttt{VIP} status or cabin location. This assumption was used to estimate missing values based on known information from other members of the same group.
+
+In an initial experiment, the \texttt{VIP} status was examined within each travel group. If all observed values shared the same status, missing values were filled with that status. In the historical implementation, groups without any observed values could also be classified as uniform, indicating the need for separate handling of these groups.
+
+To formalize the intended group-based imputation procedure, let $G$ denote a travel group containing $n$ passengers, and let $V$ denote a categorical attribute. The set of distinct observed values of $V$ within group $G$ is defined as
+\begin{equation}
+    S_G(V) = \{V_j \mid j \in G,\ V_j \neq \bot\},
+    \label{eq:group_observed_values}
+\end{equation}
+where $\bot$ represents a missing value.
+
+For a passenger $i \in G$, the imputed attribute value $\hat{V}_i$ is defined as
+\begin{equation}
+    \hat{V}_i =
+    \begin{cases}
+        v, & V_i = \bot \text{ and } S_G(V) = \{v\}, \\
+        V_i, & \text{otherwise}.
+    \end{cases}
+    \label{eq:group_based_imputation}
+\end{equation}
+
+Accordingly, missing values are imputed only when exactly one distinct observed value exists within the corresponding travel group. When multiple distinct values or no observed values are available, missing values remain unchanged. Existing observed values are preserved throughout the procedure.
+
+The same group-level consistency assumption was subsequently investigated for cabin-related attributes. In particular, the distribution of travel groups according to their distinct observed cabin deck values was analyzed.
+
+Figure~\ref{fig:group_room_deck} illustrates this distribution. The ``Same'' category represents groups containing exactly one distinct observed deck value, whereas the ``Different'' category includes groups containing either multiple distinct observed values or no observed values. Although these latter cases represent different conditions, they were combined into a single category in the original exploratory analysis.
+
+\begin{figure}[ht]
+    \centering
+    \includegraphics[width=0.85\columnwidth]{figuras/group_room_deck_distribution.png}
+    \caption{Distribution of travel groups according to their distinct observed cabin deck values in the combined training and test data. ``Same'' denotes exactly one distinct observed value, whereas ``Different'' denotes zero or multiple distinct observed values.}
+    \label{fig:group_room_deck}
+\end{figure}
+
+\subsubsection{TabPFN-Based Imputation}
+\label{subsubsec:tabpfn_imputation}
+
+A model-based imputation strategy was implemented through a custom class named \texttt{TabPFNImputer}, which encapsulates the imputation procedure for categorical and numerical attributes using TabPFN~\cite{hollmann2025tabpfn}. The class provides a unified interface for both attribute types, selecting \texttt{TabPFNClassifier} for categorical attributes and \texttt{TabPFNRegressor} for numerical attributes.
+
+For each attribute to be imputed, records containing observed values for that attribute were selected to construct an attribute-specific dataset. The corresponding attribute was treated as the prediction target, while the remaining available attributes were used as predictors.
+
+Numerical attributes included age, cabin number, and onboard expenses, whereas categorical attributes included home planet, destination, cryosleep status, VIP status, and cabin-related attributes. The original target variable, \texttt{Transported}, and the family identifier, \texttt{FamilyId}, were excluded from the predictor set. The travel group identifier, \texttt{GroupId}, was retained for both group-based partitioning and prediction.
+
+For each attribute-specific dataset, the imputer was designed to generate an internal training and validation partition using \texttt{GroupShuffleSplit}, with approximately $80\%$ of the travel groups assigned to training and $20\%$ to validation, using a fixed random seed of $42$. This procedure ensures that passengers belonging to the same travel group are assigned to the same partition whenever a new split is generated.
+
+The predictive performance of each imputation model was evaluated on its internal validation partition using accuracy for categorical attributes and Mean Squared Error (MSE) for numerical attributes.
+
+The imputation procedure was performed sequentially, updating the dataset after each attribute was processed. Consequently, previously imputed values could be used as predictors in subsequent imputation steps. The fitted models were used to estimate missing values in the corresponding training, validation, and test records.
+
+To reduce computational costs and improve reproducibility, the internal data partitions were stored as CSV files, while the fitted imputation models were serialized using the TabPFN model-loading utilities. This allowed previously generated partitions and fitted models to be reused in subsequent experiments without repeating the entire training procedure.
+
+\subsection{Classification Models}
+\label{subsec:classification_methodology}
+
+Different classification approaches were investigated to evaluate the effects of feature engineering, missing-value handling, and model configuration on predictive performance. The experiments focused primarily on TabPFN and three Automated Machine Learning (AutoML) frameworks: H2O AutoML, FLAML, and AutoGluon.
+
+The models were evaluated using different representations of the dataset and preprocessing strategies, aiming to investigate both predictive accuracy and computational efficiency.
+
+\subsubsection{TabPFN}
+
+TabPFN~\cite{hollmann2025tabpfn} was extensively evaluated as a classifier for predicting the target variable \texttt{Transported}. The experiments considered different data representations, including original and engineered features, preservation of missing values, removal of incomplete records, group-based imputation, and model-based imputation.
+
+To investigate the effects of model configuration on predictive performance and computational cost, different values of the \texttt{n\_estimators} hyperparameter were evaluated:
+\begin{equation*}
+    n_{\mathrm{estimators}} \in \{2, 4, 6, 8\}.
+\end{equation*}
+
+For each configuration, validation accuracy and training time were recorded. Model selection was primarily based on validation accuracy, while training time was considered a complementary measure of computational cost. Figure~\ref{fig:graph_tabpfn_n_estimators_vs_accuracy} illustrates the relationship between the number of estimators and validation accuracy for TabPFN models.
+
+\begin{figure}[ht]
+	\centering
+	\includegraphics[width=0.85\columnwidth]{figuras/tabpfn_n_estimators_vs_accuracy.png}
+	\caption{Validation accuracy of TabPFN models with different numbers of estimators. The horizontal axis represents the number of estimators, while the vertical axis represents the corresponding validation accuracy.}
+	\label{fig:graph_tabpfn_n_estimators_vs_accuracy}
+\end{figure}
+
+Additional experiments considered models fitted exclusively on the training partition and models fitted on all available labeled records. The latter approach was investigated to determine whether increasing the amount of data available during model fitting could improve predictive performance on the Kaggle test set.
+
+\subsubsection{H2O AutoML}
+
+H2O AutoML~\cite{ledell2020h2o} was evaluated as an alternative to manual model selection and hyperparameter optimization, aiming to investigate whether automated machine learning could improve predictive performance.
+
+The original training, validation, and test partitions were retrieved from the previously stored datasets and converted into \texttt{H2OFrame} objects. The attributes \texttt{PassengerId} and \texttt{Name} were excluded from the predictor set, while the target variable \texttt{Transported} was converted into a categorical variable to define the task as binary classification.
+
+Missing values were preserved, and no explicit categorical encoding or statistical imputation was performed. These operations were delegated to the framework and its underlying learning algorithms.
+
+The framework was configured with a maximum of $20$ models, five-fold internal cross-validation, and a fixed random seed of $42$. The previously established training and validation partitions were reused to maintain consistency with the external evaluation protocol.
+
+Model evaluation and ranking were performed through the framework's internal cross-validation procedure. The external validation partition was provided to obtain additional performance metrics rather than to replace the internal cross-validation procedure.
+
+The highest-ranked model, referred to as the \textit{leader model}, was selected to generate predictions for the Kaggle test set. The predicted class labels were subsequently converted into Boolean values when necessary and associated with their corresponding passenger identifiers to generate the submission file.
+
+\subsubsection{FLAML}
+
+To investigate whether automated model selection and hyperparameter optimization could achieve competitive predictive performance while reducing computational costs, FLAML~\cite{wang2021flaml} was evaluated as an alternative AutoML framework.
+
+Similarly to the H2O AutoML experiment, the original training, validation, and test partitions were retrieved from the previously stored datasets. The attributes \texttt{PassengerId} and \texttt{Name} were excluded from the predictor set, while the target variable \texttt{Transported} was converted into Boolean values. Missing values were preserved, and the preprocessing required by the candidate learning algorithms was delegated to the framework.
+
+The framework was configured for binary classification, allowing FLAML to automatically select learning algorithms and optimize their hyperparameters. To maintain consistency, no explicit validation partition was provided to the framework, and the internal evaluation procedure was used for model selection.
+
+During the optimization process, the evaluated configurations, cumulative execution time, validation loss, and best loss achieved were recorded in a log file. This information was subsequently used to reconstruct the optimization history and rank the evaluated configurations according to their validation loss.
+
+Once the optimization process was completed, the selected model was refitted and used to generate predictions for the Kaggle test set. The resulting predictions were associated with their corresponding passenger identifiers to generate the submission file.
+
+\subsubsection{AutoGluon}
+
+AutoGluon-Tabular~\cite{erickson2020autogluon} was evaluated to investigate the effectiveness of automated model selection, hyperparameter optimization, and ensemble learning for the binary classification task.
+
+In an initial experiment, AutoGluon-Tabular was evaluated on the same train, validation, and test partitions used in the previous experiments. The attributes \texttt{PassengerId} and \texttt{Name} were excluded from the predictor set, while the target and integer and Boolean attributes were converted into compatible numerical representations when necessary. This configuration had a public Kaggle score higher than the other AutoML frameworks, prompting further experiments to investigate the effects of feature engineering, missing-value handling, and model configuration on predictive performance. Based on these preliminary results, three additional dataset representations were investigated:
+
+\begin{itemize}
+    \item Engineered group and cabin attributes, preserving missing values;
+
+    \item Additional group and family-derived attributes, including group-based imputation of VIP status and cabin-related attributes;
+
+    \item Extended feature engineering combined with model-based imputation.
+\end{itemize}
+
+For each dataset representation, the corresponding training, validation, and test partitions were retrieved from previously stored intermediate datasets. Raw passenger, group, and family identifiers were excluded from the predictor set, whenever applicable, while Boolean and nullable integer attributes were converted into compatible numerical representations when necessary.
+
+For the first two dataset representations, the experiments considered two predefined configurations, referred to as \texttt{best\_quality} and \texttt{extreme\_quality}, combined with computational time limits of $600$ and $1800$ seconds. This resulted in four model configurations for each dataset representation.
+
+For the dataset processed through model-based imputation, an additional configuration was considered using the \texttt{best\_quality} preset with a time limit of $1800$ seconds.
+
+All configurations explicitly defined the prediction task as binary classification, using accuracy as the evaluation metric. The framework was responsible for its internal model selection, hyperparameter optimization, and ensemble construction.
+
+After training, the resulting predictors were evaluated on the external validation partition. Local accuracy and the corresponding model leaderboard were recorded for comparative analysis.
+
+The trained predictors were subsequently used to generate predictions for the Kaggle test set, allowing their local validation performance and public leaderboard scores to be analyzed separately.
+
+These experiments were designed to investigate the effects of feature representation, missing-value imputation, model configuration, and computational budget on predictive performance.
+
+\subsection{Evaluation Protocol}
+\label{subsec:evaluation_methodology}
+
+The classification models were evaluated through local validation and Kaggle submissions, using accuracy, defined in Eq.~\eqref{eq:accuracy}, as the main performance metric.
+
+In the initial experiments, the labeled dataset was divided using the Scikit-learn~\cite{pedregosa2011sklearn} \texttt{train\_test\_split} procedure, allocating approximately $80\%$ of the available records to training and $20\%$ to validation, with a fixed random seed of $42$.
+
+However, this procedure did not account for the relationships between passengers belonging to the same travel group. Consequently, passengers from the same group could be assigned to both training and validation partitions, potentially introducing dependencies between them and affecting the reliability of the local performance estimates.
+
+To address this limitation, subsequent experiments adopted the \texttt{GroupShuffleSplit} procedure, using the travel group identifier extracted from \texttt{PassengerId}. Approximately $80\%$ of the travel groups were assigned to training and $20\%$ to validation, maintaining the same random seed. Since the partitioning was performed at the group level rather than at the individual passenger level, the resulting proportions of passenger records may differ slightly from the intended $80:20$ ratio.
+
+Figure~\ref{fig:split_comparison} illustrates the conceptual difference between the two partitioning strategies, with each color representing a distinct travel group. Figure~\ref{fig:train_test_split} illustrates how passengers belonging to the same group may be distributed across both partitions when using a conventional random split. In contrast, Figure~\ref{fig:group_shuffle_split} demonstrates how group-based partitioning preserves group integrity by assigning all passengers from the same travel group to a single partition.
+
+The illustrations are conceptual and do not represent the actual number of passengers, travel groups, or partition proportions observed in the dataset.
+
+\begin{figure}[ht]
+    \centering
+    \subfloat[Random partitioning.\label{fig:train_test_split}]{%
+        \includegraphics[width=0.48\columnwidth]{figuras/travel_groups-train_test_split.png}}
+    \hfil
+    \subfloat[Group-based partitioning.\label{fig:group_shuffle_split}]{%
+        \includegraphics[width=0.48\columnwidth]{figuras/travel_groups-GroupShuffleSplit.png}}
+    \caption{Conceptual comparison of random and group-based training-validation partitioning strategies. Each color represents a distinct travel group.}
+    \label{fig:split_comparison}
+\end{figure}
+
+The resulting partitions were stored as CSV files, allowing them to be reused across subsequent experiments and reducing variations caused by different data partitioning procedures.
+
+The AutoML frameworks also employed their own internal evaluation mechanisms for model selection and hyperparameter optimization. Therefore, internally reported performance metrics were distinguished from those obtained through the external validation partition.
+
+Historical experiments did not necessarily use identical training and validation partitions. In some configurations, incomplete records were removed before splitting, changing both the number and distribution of available observations. Local results should therefore be interpreted considering these methodological differences rather than as fully controlled comparisons.
+
+Additional experiments considered fitting models using all available labeled records to generate Kaggle submissions. Since no independent local validation partition was preserved during these experiments, their predictive performance was assessed through the corresponding public Kaggle scores.
+
+Kaggle submissions contained passenger identifiers and Boolean predictions of \texttt{Transported}. Public leaderboard scores were recorded separately from local validation metrics, as they correspond to different evaluation datasets.
+
+\subsection{Computational Environment and Reproducibility}
+\label{subsec:computational_environment}
+
+The initial experiments were conducted on a personal computer equipped with an Intel Core i7-12700H processor, 16 GB of RAM, and integrated Intel Iris Xe graphics. As the computational requirements of the experiments increased, the execution environment was migrated to Google Colab, providing access to an NVIDIA Tesla T4 GPU with 16 GB of dedicated graphics memory (VRAM) in GPU-enabled sessions.
+
+This transition provided additional computational resources for GPU-compatible algorithms, particularly TabPFN, facilitating the exploration of different model configurations, model-based imputation strategies, and computationally intensive AutoML experiments.
+
+All experiments were implemented in Python and organized using Jupyter notebooks. Different notebook versions were maintained throughout the project to document the evolution of preprocessing strategies, feature engineering procedures, classification models, and experimental configurations.
+
+Google Drive was used as a persistent storage environment for the original datasets, intermediate preprocessing stages, training and validation partitions, fitted models, predictions, and submission files. This organization allowed previously generated artifacts to be retrieved and reused across computational sessions, reducing redundant computations and improving experimental traceability.
+
+Whenever supported by the evaluated algorithms, fixed random seeds were employed to reduce variability associated with data partitioning and model configuration. Additionally, previously generated training and validation partitions were stored to improve consistency across subsequent experiments.
+
+As an automation measure, the Kaggle API was integrated into the experimental pipeline, enabling programmatic submission of predictions and retrieval of public leaderboard scores. Submission identifiers, experiment descriptions, and their corresponding scores were recorded in a consolidated history, facilitating the comparison and tracking of experimental results.
+
+Although these measures improved experimental reproducibility and traceability, variations in hardware availability, software dependencies, and computational environments may still affect execution time and predictive performance.
+
+\section{Experiments and Results}
+\label{sec:experiments}
+The experiments were conducted incrementally to investigate the effects of feature engineering strategies, missing-value handling, model selection, hyperparameter optimization, and computational budget on predictive performance.
+
+To establish a baseline performance, the experiments were first conducted using a conventional classification algorithm and TabPFN. Following the initial investigation of feature engineering and missing-value handling, the experiments were extended to include different AutoML frameworks. Whenever available, local validation accuracy and public Kaggle leaderboard scores were analyzed separately, considering the methodological differences described in Section~\ref{subsec:evaluation_methodology}.
+
+The consolidated submission history contains 72 submissions with available public scores, including repeated configurations and experiments conducted during different stages of the project. The following subsections present selected results relevant to the comparative analysis.
+
+\subsection{TabPFN Experiments}
+\label{subsec:tabpfn_results}
+
+\subsubsection{Feature Engineering and Missing-Value Handling}
+
+The initial TabPFN experiments were conducted using the original dataset representation, excluding the passenger identifier and name attributes. Subsequent experiments incorporated attributes derived from travel groups, cabin information, family relationships, and onboard expenses.
+
+Different missing-value handling strategies were investigated to determine whether preserving, removing, or estimating unknown values could improve classification performance.
+
+Table~\ref{tab:tabpfn_local} summarizes selected historical local validation results.
+
+\begin{table}[ht]
+    \centering
+    \caption{Historical local validation results for TabPFN}
+    \label{tab:tabpfn_local}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hline
+        \textbf{Configuration} & \textbf{Accuracy} \\
+        \hline
+        Feature engineering, no imputation & $0.81890$ \\
+        Two estimators, no imputation & \textbf{0.82404} \\
+        Group-based imputation & $0.81600$ \\
+        Removal of incomplete records & $0.80650$ \\
+        Model-based imputation & $0.80620$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+Among these historical configurations, the highest local validation accuracy was $0.82404$, obtained using two estimators and preserving missing values.
+
+Group-based imputation achieved a local accuracy of $0.81600$, while removing incomplete records and applying model-based imputation resulted in accuracies of $0.80650$ and $0.80620$, respectively.
+
+These results suggest that explicitly estimating missing values did not consistently improve TabPFN performance. One possible explanation is that imputation introduces estimated values that may not accurately represent the original observations, potentially affecting the relationships learned by the classifier.
+
+However, this hypothesis was not independently verified. Furthermore, the validation observations and feature representations were not necessarily identical across all experiments. Consequently, the observed differences should not be attributed exclusively to the missing-value handling strategies.
+
+
+\subsubsection{Number of Estimators}
+
+To investigate the effects of TabPFN model configuration, the number of estimators was varied between $2$, $4$, $6$, and $8$.
+
+The historical configuration containing two estimators achieved a local validation accuracy of $0.82404$ and a public Kaggle score of $0.81458$.
+
+In subsequent experiments using the revised evaluation pipeline, the configuration containing two estimators was again selected based on local validation accuracy, achieving a recorded accuracy of $0.81679$.
+
+Table~\ref{tab:tabpfn_estimators} presents the selected results from these experimental stages.
+
+\begin{table}[ht]
+    \centering
+    \caption{Selected results of TabPFN estimator optimization}
+    \label{tab:tabpfn_estimators}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xrr@{}}
+        \hline
+        \textbf{Experiment} &
+        \textbf{Local} &
+        \textbf{Kaggle} \\
+        \hline
+        Historical configuration & $\mathbf{0.82404}$ & $\mathbf{0.81458}$ \\
+        Revised configuration & $0.81679$ & $0.81201$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+Both experimental stages selected the configuration containing two estimators. Nevertheless, differences in data partitioning, feature preparation, and computational environments prevent these results from being interpreted as direct measurements of the effects of changing the evaluation protocol.
+
+The experiments also indicate that increasing the number of estimators did not necessarily improve predictive performance for the evaluated configurations.
+
+
+\subsection{Kaggle Submission Results}
+\label{subsec:kaggle_results}
+
+The public Kaggle leaderboard provided an additional evaluation mechanism using observations whose ground-truth labels were not directly available during model development.
+
+Table~\ref{tab:kaggle_tabpfn} presents selected TabPFN submissions obtained throughout the project.
+
+\begin{table}[ht]
+    \centering
+    \caption{Selected public Kaggle scores for TabPFN}
+    \label{tab:kaggle_tabpfn}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hline
+        \textbf{Experiment} & \textbf{Kaggle} \\
+        \hline
+        Feature engineering, no imputation & \textbf{0.81552} \\
+        Alternative untouched configuration & $0.81529$ \\
+        Validation-selected estimator configuration & $0.81482$ \\
+        Two estimators, no imputation & $0.81458$ \\
+        Group-based imputation and incomplete record removal & $0.81435$ \\
+        Removal of incomplete records & $0.81388$ \\
+        Group-based VIP and cabin imputation & $0.81365$ \\
+        Alternative group-based imputation & $0.81342$ \\
+        Model-based imputation and final submission & $0.81248$ \\
+        Revised estimator configuration & $0.81201$ \\
+        Revised final TabPFN submission & $0.81155$ \\
+        Training on all labeled data & $0.80967$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+The highest recorded public score was $0.81552$, obtained in configurations identified in the submission history as preserving missing values.
+
+This score was obtained in two separate submissions during different stages of the project, indicating that the same level of public leaderboard performance was reached more than once.
+
+The configurations involving group-based imputation, removal of incomplete records, and model-based imputation did not surpass this result.
+
+Although more elaborate preprocessing strategies were investigated, their additional computational and implementation complexity did not consistently translate into improved predictive performance on the public evaluation subset.
+
+Additional experiments investigated whether fitting models using all available labeled observations could improve generalization. However, the corresponding submissions did not surpass the best configuration that preserved a local training-validation partition.
+
+These findings suggest that neither increasing the amount of training data nor introducing additional preprocessing necessarily guarantees better predictive performance. Nevertheless, these factors were not isolated in fully controlled experiments.
+
+
+\subsection{AutoML Experiments}
+\label{subsec:automl_results}
+
+H2O AutoML, FLAML, and AutoGluon were investigated to evaluate whether automated model selection, hyperparameter optimization, and ensemble learning could achieve competitive performance relative to TabPFN.
+
+Table~\ref{tab:automl_results} summarizes selected historical and subsequent public Kaggle scores obtained using these frameworks.
+
+\begin{table}[ht]
+    \centering
+    \caption{Selected public Kaggle scores for AutoML frameworks}
+    \label{tab:automl_results}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hline
+        \textbf{Experiment} & \textbf{Kaggle} \\
+        \hline
+        AutoGluon, imputation, numerical target & \textbf{0.80617} \\
+        AutoGluon, additional features & $0.80476$ \\
+        AutoGluon, imputation, Boolean target & $0.80360$ \\
+        H2O AutoML, historical leading model & $0.80266$ \\
+        AutoGluon, original split & $0.79869$ \\
+        H2O AutoML, revised experiment & $0.79869$ \\
+        H2O AutoML, historical ensemble & $0.79448$ \\
+        FLAML, historical XGBoost model & $0.78302$ \\
+        FLAML, revised experiment & $0.78162$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+
+\subsubsection{H2O AutoML}
+
+The H2O AutoML experiments investigated automated model selection while preserving the original missing values.
+
+The highest historical public Kaggle score obtained using H2O AutoML was $0.80266$.
+
+In the subsequent experiment, the framework selected a stacked ensemble combining the candidate models (\texttt{StackedEnsemble\_AllModels}) as its leading configuration.
+
+The internal leaderboard reported an Area Under the Receiver Operating Characteristic Curve (ROC-AUC) of approximately $0.88769$ for the selected ensemble.
+
+Table~\ref{tab:h2o_leaderboard} presents selected models from the internal leaderboard.
+
+\begin{table}[ht]
+    \centering
+    \caption{Selected models from the H2O AutoML leaderboard}
+    \label{tab:h2o_leaderboard}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xrr@{}}
+        \hline
+        \textbf{Model} & \textbf{ROC-AUC} & \textbf{Log Loss} \\
+        \hline
+        Stacked Ensemble (All Models) & $\mathbf{0.887693}$ & $0.413577$ \\
+        Stacked Ensemble (Best of Family) & $0.887691$ & $0.413435$ \\
+        Gradient Boosting Machine (Grid) & $0.884676$ & $0.423003$ \\
+        Gradient Boosting Machine & $0.882182$ & $0.431520$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+The two leading ensemble configurations achieved similar ROC-AUC values, with the ensemble combining all available candidate models obtaining a marginally higher value.
+
+Despite the competitive internal evaluation results, the subsequent H2O submission achieved a public Kaggle score of $0.79869$, remaining below the best historical H2O and TabPFN configurations.
+
+This experiment also illustrates that model rankings based on ROC-AUC do not necessarily correspond to rankings based on classification accuracy, as these metrics evaluate different aspects of predictive performance.
+
+
+\subsubsection{FLAML}
+
+FLAML was evaluated as an AutoML alternative emphasizing computational efficiency.
+
+In the subsequent experiment, the framework selected the depth-limited XGBoost estimator, identified as \texttt{xgb\_limitdepth}, as its best-performing candidate.
+
+The optimization procedure minimized a loss function defined as
+\begin{equation}
+    \mathcal{L}_{\mathrm{FLAML}} = 1 - \mathrm{AUC}.
+    \label{eq:flaml_loss}
+\end{equation}
+
+The selected configuration achieved an internal loss of approximately $0.124665$, corresponding to an ROC-AUC of approximately $0.875335$.
+
+The best configuration was identified after approximately $285.05$ seconds, followed by a model refitting stage lasting approximately $27.4$ seconds.
+
+Table~\ref{tab:flaml_parameters} summarizes selected hyperparameters of the resulting XGBoost model.
+
+\begin{table}[ht]
+    \centering
+    \caption{Selected hyperparameters of the FLAML model}
+    \label{tab:flaml_parameters}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hline
+        \textbf{Hyperparameter} & \textbf{Value} \\
+        \hline
+        Selected estimator & \texttt{xgb\_limitdepth} \\
+        Number of estimators & $3526$ \\
+        Maximum tree depth & $13$ \\
+        Learning rate & $0.0009765625$ \\
+        Subsample ratio & $0.461238$ \\
+        Column subsample ratio & $0.449881$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+No explicit search budget was provided through the \texttt{time\_budget} or \texttt{max\_iter} parameters during this experiment. As reported by the framework, this restricted the extent of the hyperparameter search.
+
+The selected model achieved a public Kaggle score of $0.78162$, compared with the historical FLAML score of $0.78302$.
+
+Although the framework successfully selected a classification algorithm and its associated configuration, neither submission achieved performance comparable to the best TabPFN results.
+
+Additionally, previously unseen categorical values were identified in the original \texttt{Cabin} attribute during inference. These values were encoded as missing by the framework, potentially affecting predictive performance.
+
+This observation provides further motivation for decomposing the original cabin attribute into separate features representing its deck, number, and side. However, the individual effect of this transformation on FLAML performance was not experimentally isolated.
+
+
+\subsubsection{AutoGluon}
+
+Among the evaluated AutoML frameworks, AutoGluon achieved the highest recorded public Kaggle score.
+
+The preliminary results motivated additional experiments investigating the effects of different feature representations, missing-value handling strategies, and model configurations.
+
+Table~\ref{tab:autogluon_data} presents selected historical results associated with different data representations and target encodings.
+
+\begin{table}[ht]
+    \centering
+    \caption{Selected AutoGluon results by data representation}
+    \label{tab:autogluon_data}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xr@{}}
+        \hline
+        \textbf{Configuration} & \textbf{Kaggle} \\
+        \hline
+        Imputed data, numerical target & \textbf{0.80617} \\
+        Additional engineered attributes & $0.80476$ \\
+        Imputed data, Boolean target & $0.80360$ \\
+        Original split & $0.79869$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+The highest recorded AutoGluon score was $0.80617$, obtained with imputed data and a numerical representation of the target variable.
+
+Although this configuration achieved a higher score than the configuration associated with a Boolean target representation, the experiments did not independently isolate the target encoding from other methodological differences.
+
+Consequently, the observed improvement cannot be attributed exclusively to the numerical representation of the target variable.
+
+Nevertheless, the results motivated a more detailed investigation of AutoGluon training presets and computational budgets.
+
+\subsection{AutoGluon Configuration Variations}
+\label{subsec:autogluon_variations}
+
+Additional AutoGluon experiments investigated the effects of predefined training configurations and computational budgets.
+
+The \texttt{best\_quality} and \texttt{extreme\_quality} presets were evaluated using time limits of $600$ and $1800$ seconds, corresponding to 10 and 30 minutes, respectively.
+
+Two feature representations were considered in the historical experiments, allowing the effects of additional engineered attributes to be investigated alongside changes in the computational budget.
+
+
+\subsubsection{Historical Kaggle Results}
+
+Table~\ref{tab:autogluon_presets} presents the public Kaggle scores obtained during the historical experiments.
+
+\begin{table}[ht]
+    \centering
+    \caption{Historical public Kaggle scores for AutoGluon presets and computational budgets}
+    \label{tab:autogluon_presets}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xrrr@{}}
+        \hline
+        \textbf{Preset} & \textbf{Time (s)} & \textbf{Baseline} & \textbf{Extended} \\
+        \hline
+        \texttt{best\_quality} & $600$ & $0.79354$ & $\mathbf{0.79892}$ \\
+        \texttt{best\_quality} & $1800$ & $0.79798$ & $\mathbf{0.79892}$ \\
+        \texttt{extreme\_quality} & $600$ & $0.79798$ & $\mathbf{0.79892}$ \\
+        \texttt{extreme\_quality} & $1800$ & $0.79798$ & $\mathbf{0.79892}$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+For the baseline feature representation, increasing the computational budget from $600$ to $1800$ seconds improved the public score associated with \texttt{best\_quality} from $0.79354$ to $0.79798$ (a gain of $0.444$ percentage points). However, the same increase did not produce an observable improvement for the \texttt{extreme\_quality} preset.
+
+For the extended feature representation, all four configurations achieved the same recorded public score of $0.79892$.
+
+These results demonstrate that increasing the computational budget did not consistently improve public leaderboard performance. The additional features were associated with higher recorded scores, although their individual contributions were not isolated.
+
+Identical public scores also do not necessarily imply identical predictions, as different prediction vectors may produce the same aggregate accuracy.
+
+\subsubsection{Subsequent Local Validation Results}
+
+The AutoGluon configurations were subsequently evaluated using the revised experimental pipeline and the intermediate dataset containing engineered group and cabin attributes.
+
+Table~\ref{tab:autogluon_local} presents the recorded local validation accuracies.
+
+\begin{table}[ht]
+    \centering
+    \caption{Subsequent local validation results for AutoGluon}
+    \label{tab:autogluon_local}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xrr@{}}
+        \hline
+        \textbf{Preset} & \textbf{Time (s)} & \textbf{Accuracy} \\
+        \hline
+        \texttt{best\_quality} & $600$ & $0.79864$ \\
+        \texttt{best\_quality} & $1800$ & $0.80488$ \\
+        \texttt{extreme\_quality} & $600$ & $0.80431$ \\
+        \texttt{extreme\_quality} & $1800$ & \textbf{0.80771} \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+Unlike the historical public leaderboard results, the subsequent local evaluation showed an improvement when the computational budget was increased from $600$ to $1800$ seconds for both presets.
+
+The \texttt{best\_quality} preset improved from $0.79864$ to $0.80488$, corresponding to an absolute increase of $0.624$ percentage points.
+
+Similarly, the \texttt{extreme\_quality} preset improved from $0.80431$ to $0.80771$, corresponding to an absolute increase of $0.340$ percentage points.
+
+The highest recorded local accuracy among these configurations was $0.80771$, obtained using the \texttt{extreme\_quality} preset with a computational budget of $1800$ seconds.
+
+However, these improvements were observed on the local validation partition and cannot be assumed to produce equivalent improvements on the Kaggle public leaderboard.
+
+Additional configurations involving group-based and model-based imputation were included in the revised experimental pipeline. Their results are not included in this comparison because corresponding execution outputs were not available for all configurations.
+
+\subsection{Comparative Analysis}
+\label{subsec:comparative_analysis}
+
+Table~\ref{tab:best_framework_scores} summarizes the highest recorded public Kaggle scores obtained using the four main classification approaches investigated during the project.
+
+\begin{table}[ht]
+    \centering
+    \caption{Highest recorded public Kaggle scores by approach}
+    \label{tab:best_framework_scores}
+    \begin{tabularx}{\columnwidth}{@{}>{\raggedright\arraybackslash}Xrr@{}}
+        \hline
+        \textbf{Approach} & \textbf{Kaggle} & \textbf{Gap (pp)} \\
+        \hline
+        TabPFN & \textbf{0.81552} & $0.000$ \\
+        AutoGluon & $0.80617$ & $0.935$ \\
+        H2O AutoML & $0.80266$ & $1.286$ \\
+        FLAML & $0.78302$ & $3.250$ \\
+        \hline
+    \end{tabularx}
+\end{table}
+
+The difference between the best TabPFN submission and each alternative approach was calculated as
+\begin{equation}
+    \Delta_{\mathrm{pp}} = 100(S_{\mathrm{best}} - S_i),
+    \label{eq:score_difference}
+\end{equation}
+where $S_{\mathrm{best}}$ represents the highest recorded public Kaggle score and $S_i$ represents the highest score obtained by the corresponding approach.
+
+The highest recorded public score was $0.81552$, obtained using TabPFN. AutoGluon achieved the second-highest score among the four main approaches, with an absolute difference of $0.935$ percentage points.
+
+H2O AutoML and FLAML presented larger differences, corresponding to $1.286$ and $3.250$ percentage points, respectively.
+
+Several observations emerge from the experimental results.
+
+First, preserving missing values was a competitive alternative to explicit imputation when using TabPFN. The most elaborate missing-value estimation strategies did not surpass the best recorded public score.
+
+Second, automated model selection and ensemble learning did not guarantee better predictive performance than directly configured TabPFN models.
+
+Third, increasing model complexity or computational budget did not consistently improve performance. Although improvements were observed in the subsequent AutoGluon local validation experiments, equivalent improvements were not consistently observed in the historical public leaderboard results.
+
+Fourth, the configuration achieving the highest local validation accuracy was not necessarily the configuration achieving the highest public Kaggle score.
+
+These findings emphasize the importance of evaluating preprocessing strategies and model configurations empirically rather than assuming that additional computational complexity necessarily produces better generalization.
+
+Nevertheless, the reported results characterize the evaluated configurations and do not establish an intrinsic ranking of the underlying algorithms.
+
+\subsection{Experimental Limitations}
+\label{subsec:experimental_limitations}
+
+The experiments were developed incrementally, with successive modifications to feature engineering, missing-value handling, model configuration, and evaluation procedures. Consequently, several limitations should be considered when interpreting the reported results.
+
+\subsubsection{Validation Consistency}
+
+Historical experiments did not necessarily use identical training and validation partitions.
+
+In particular, the initial random partitioning procedure allowed passengers belonging to the same travel group to appear in both partitions, potentially introducing dependencies between training and validation observations.
+
+The subsequent adoption of group-based partitioning addressed this specific limitation in the external validation protocol, although previously stored partitions and intermediate datasets could still affect consistency between experimental runs.
+
+Furthermore, the internal evaluation procedures of the AutoML frameworks were not explicitly constrained to preserve travel group integrity.
+
+These methodological differences limit direct comparisons of local validation metrics across all experimental stages.
+
+
+\subsubsection{Missing-Value Imputation}
+
+In some historical configurations, missing-value imputation was performed before the separation of training and validation records, potentially allowing information from validation observations to influence the preprocessing procedure.
+
+Additionally, the historical group-based imputation procedure could incorrectly classify groups containing no observed VIP values as uniform groups.
+
+Although this behavior was addressed in the revised group-based implementation, the historical results remain associated with their original preprocessing procedures.
+
+The revised model-based imputation pipeline also presented implementation inconsistencies involving dataset partitioning and the propagation of imputed values to subsequent processing stages.
+
+Consequently, the results associated with model-based imputation should be interpreted cautiously until the complete preprocessing pipeline has been independently verified.
+
+
+\subsubsection{Public Leaderboard Feedback}
+
+The Kaggle public leaderboard evaluates predictions using only a subset of the hidden test dataset.
+
+Therefore, public scores do not necessarily represent the predictive performance across the entire competition test set.
+
+Furthermore, public leaderboard scores were used as feedback to guide subsequent experiments. Although the corresponding ground-truth labels were not directly available, repeated submission-based evaluation may introduce selection bias toward the public evaluation subset.
+
+Consequently, the highest observed public score should not be interpreted as an unbiased estimate of performance on previously unseen data.
+
+\subsubsection{Computational and Reproducibility Constraints}
+
+The experiments were conducted across different computational environments, including a personal computer and Google Colab sessions with varying hardware availability.
+
+Differences in hardware, software dependencies, model versions, and execution environments may affect both computational cost and predictive performance.
+
+During the AutoGluon experiments, some candidate models associated with the \texttt{extreme\_quality} preset could not be trained due to dependency-related import errors and model-specific training constraints.
+
+These models were skipped by the framework, meaning that the evaluated configurations did not necessarily explore all candidate models associated with the selected presets.
+
+Similarly, the FLAML experiment did not define an explicit hyperparameter search budget, limiting the extent of its automated optimization procedure.
+
+Finally, although intermediate datasets, fitted models, and experimental results were stored to improve traceability, software dependencies were not consistently pinned to fixed versions throughout the project.
+
+Despite these limitations, the experiments provide an exploratory comparison of classification algorithms, preprocessing strategies, and AutoML configurations, identifying promising approaches for subsequent controlled evaluations.
+
+\section{Conclusion}
+\label{sec:conclusion}
+In the Spaceship Titanic experiments, TabPFN with engineered features and no imputation achieved the highest public Kaggle accuracy ($0.81552$). AutoGluon achieved the best score among the AutoML frameworks ($0.80617$) using imputed data, a gap of $0.935$ percentage points. For AutoGluon, longer training improved local validation accuracy for both presets in the revised experiments. Public leaderboard gains varied across presets and feature sets in the historical runs.
+
+Differences in validation splits and feature sets limit how much of the observed variation can be attributed to imputation or classifier choice. Preprocessing before the split may also have influenced some local estimates. Repeated submissions may have favored configurations that performed well on the public test subset.
+
+A controlled follow-up should use the same group-aware validation folds for all configurations, fit data-dependent preprocessing within each training fold, and vary one factor at a time. This would help estimate how much imputation, feature engineering, and training budgets contribute to accuracy on unseen travel groups.
+
+\section*{Acknowledgment}
+In the process of preparing this paper, the author used ChatGPT (OpenAI) and GitHub Copilot (GitHub) to assist with grammar, spelling, text completion, and style checking throughout the paper. In addition, the same tools were used to assist with code completion, syntax checking, and suggesting alternative implementations. All AI-generated and modified text and code were reviewed, edited, and verified by the author for accuracy and consistency with the surrounding context.
+
+\bibliographystyle{IEEEtran}
+\bibliography{referencias_spaceship_titanic}
+\end{document}
