@@ -1,0 +1,584 @@
+\documentclass[12pt]{article}
+
+\usepackage{sbc-template}
+\usepackage{graphicx,url}
+\usepackage[utf8]{inputenc}
+\usepackage[brazilian]{babel}
+\usepackage[hidelinks]{hyperref}
+% \usepackage[latin1]{inputenc}  
+
+\sloppy
+
+\title{Avaliação de Técnicas de Pré-processamento e Aprendizado de Máquina na Competição Spaceship Titanic}
+
+\author{Henrique Campanha Garcia\inst{1}}
+
+
+\address{Instituto de Ciência e Tecnologia (ICT)\\
+	Universidade Federal de São Paulo (UNIFESP)
+	\email{henrique.garcia@unifesp.br}
+}
+
+\begin{document} 
+
+\maketitle
+
+% =====================================
+% ABSTRACT & RESUMO
+% =====================================
+\begin{abstract}
+	The Spaceship Titanic competition predicts which passengers were transported to another dimension from records with missing values. This study evaluates preprocessing, imputation, and classification with TabPFN, H2O AutoML, FLAML, and AutoGluon. Experiments considered engineered features, group-based filling, and model-based imputation. Local accuracy and public Kaggle scores were analyzed separately. Among 18 scored submissions, TabPFN retaining missing values achieved the highest public score, 0.81552; the best AutoML configuration, AutoGluon, scored 0.80617. More elaborate imputation and longer training did not consistently help. Different validation splits and possible data leakage call for standardized comparisons.
+\end{abstract}
+
+\begin{resumo} 
+	A competição Spaceship Titanic busca prever passageiros transportados para
+	outra dimensão com dados incompletos. Este trabalho investiga pré-processamento,
+	imputação e classificação com TabPFN, H2O AutoML, FLAML e AutoGluon. Foram
+	testados atributos derivados, preenchimento por grupos e imputação por modelos.
+	Acurácias locais e pontuações públicas do Kaggle
+	foram analisadas separadamente. Entre 18 submissões, o TabPFN com valores
+	ausentes obteve a maior pontuação pública, 0,81552; a melhor configuração
+	AutoML, com AutoGluon, alcançou 0,80617. Imputação elaborada e maior tempo
+	de treinamento não trouxeram melhorias consistentes. Partições distintas e
+	possível vazamento de dados exigem
+	comparações padronizadas.
+\end{resumo}
+
+
+\section{Introdução}
+\label{sec:introduction}
+
+A competição \textit{Spaceship Titanic}, disponibilizada pela plataforma \citet{kaggle2026spaceship}, propõe um problema de classificação binária cujo objetivo é prever quais passageiros de uma espaçonave fictícia foram transportados para outra dimensão após um incidente durante sua viagem.
+
+Para a realização das previsões, são disponibilizadas informações pessoais e de viagem, incluindo idade, planeta de origem, localização da cabine, destino e gastos com serviços da nave. A presença de valores ausentes e de atributos categóricos e numéricos torna relevante a investigação de diferentes estratégias de preparação dos dados e construção de modelos preditivos.
+
+Este trabalho tem como objetivo investigar e comparar técnicas de pré-processamento, imputação de valores ausentes e algoritmos de aprendizado de máquina, incluindo ferramentas de aprendizado de máquina automatizado (\textit{Automated Machine Learning} -- AutoML). O desempenho das abordagens é analisado por meio de validação local e pontuações obtidas na competição.
+
+\section{Descrição do Conjunto de Dados}
+\label{sec:dataset}
+
+A competição disponibiliza um conjunto de treinamento com 8.693 registros rotulados e um conjunto de teste com 4.277 registros sem os valores da variável alvo. Também é fornecido um arquivo de exemplo para submissão das previsões.
+
+A variável alvo, denominada \texttt{Transported}, indica se o passageiro foi transportado para outra dimensão, assumindo os valores booleanos \texttt{True} e \texttt{False}.
+
+O conjunto de treinamento apresenta 4.378 passageiros transportados (50,36\%) e 4.315 não transportados (49,64\%), indicando uma distribuição aproximadamente equilibrada entre as classes.
+
+\subsection{Variáveis Disponíveis}
+\label{subsec:variables}
+
+O conjunto de dados contém 13 variáveis de entrada, descritas na Tabela~\ref{tab:variables}. Elas abrangem informações pessoais, características da viagem e gastos com serviços da espaçonave.
+
+\begin{table}[ht]
+	\centering
+	\caption{Variáveis originais do conjunto de dados}
+	\label{tab:variables}
+	\small
+	\begin{tabular}{|p{4cm}|p{6cm}|}
+		\hline
+		\textbf{Variável} & \textbf{Descrição} \\ \hline
+		PassengerId & Identificador e grupo de viagem \\ \hline
+		HomePlanet & Planeta de origem \\ \hline
+		CryoSleep & Estado de animação suspensa \\ \hline
+		Cabin & Convés, número e lado da cabine \\ \hline
+		Destination & Planeta de destino \\ \hline
+		Age & Idade do passageiro \\ \hline
+		VIP & Contratação de serviços VIP \\ \hline
+		RoomService, FoodCourt, ShoppingMall, Spa, VRDeck & Gastos com serviços da nave \\ \hline
+		Name & Nome e sobrenome do passageiro \\ \hline
+	\end{tabular}
+\end{table}
+
+\subsection{Valores Ausentes}
+\label{subsec:missing_data}
+
+A análise exploratória identificou valores ausentes em diferentes variáveis, incluindo informações de origem, cabine, idade, estado de animação suspensa e gastos com serviços.
+
+A presença desses valores motivou a investigação de estratégias de tratamento, incluindo abordagens de imputação baseadas em aprendizado de máquina, conforme discutido nas seções seguintes.
+
+\section{Fundamentação Teórica e Trabalhos Relacionados}
+\label{sec:theoretical_foundation}
+
+Problemas de classificação envolvendo dados tabulares podem exigir diferentes estratégias de preparação dos dados e seleção de algoritmos. Entre os principais desafios estão o tratamento de valores ausentes, a representação de variáveis categóricas e a escolha de modelos capazes de identificar relações entre os atributos disponíveis.
+
+Esta seção apresenta os principais conceitos e trabalhos que fundamentam as técnicas investigadas, incluindo métodos de imputação, algoritmos de classificação e ferramentas de aprendizado de máquina automatizado.
+
+\subsection{Tratamento de Dados Ausentes}
+\label{subsec:missing_values_theory}
+
+A presença de valores ausentes é um problema recorrente na análise de dados, podendo comprometer o treinamento e a avaliação de modelos preditivos. Segundo \citet{little2019missing}, os mecanismos de ausência podem ser classificados em três categorias: ausência completamente aleatória (\textit{Missing Completely at Random} -- MCAR), ausência aleatória condicional (\textit{Missing at Random} -- MAR) e ausência não aleatória (\textit{Missing Not at Random} -- MNAR).
+
+Uma abordagem para lidar com esses valores consiste na remoção dos registros incompletos. Entretanto, essa estratégia pode reduzir a quantidade de dados disponíveis e introduzir distorções, dependendo do mecanismo responsável pela ausência. Alternativamente, podem ser utilizadas técnicas de imputação, nas quais os valores desconhecidos são estimados a partir das informações disponíveis.
+
+Entre os métodos de imputação, destacam-se abordagens estatísticas, como a substituição pela média, mediana ou moda, e métodos baseados em modelos preditivos. \citet{vanbuuren2011mice} apresentam o método \textit{Multivariate Imputation by Chained Equations} (MICE), que utiliza modelos condicionais para estimar valores ausentes em diferentes variáveis.
+
+Outra abordagem é apresentada por \citet{stekhoven2012missforest}, que propõem o algoritmo MissForest, baseado em florestas aleatórias para imputação de dados numéricos e categóricos.
+
+Esses trabalhos demonstram diferentes possibilidades para o tratamento de dados incompletos e fundamentam a investigação de estratégias de imputação baseadas em aprendizado de máquina. A escolha do método deve considerar as características dos dados e seus efeitos sobre o desempenho dos classificadores.
+
+\subsection{Algoritmos de Classificação}
+\label{subsec:classification_algorithms}
+
+Algoritmos de classificação supervisionada buscam aprender relações entre atributos de entrada e uma variável alvo, utilizando observações previamente rotuladas. Em problemas de classificação binária, o modelo estima a classe correspondente a cada observação com base nos padrões identificados durante o treinamento.
+
+Entre as abordagens utilizadas em problemas com dados tabulares estão métodos baseados em árvores de decisão, técnicas de combinação de modelos (\textit{ensemble learning}) e arquiteturas fundamentadas em redes neurais.
+
+\subsubsection{XGBoost}
+
+O XGBoost, proposto por \citet{chen2016xgboost}, é um sistema de aprendizado baseado em árvores de decisão construídas por meio da técnica de \textit{gradient boosting}. Nessa abordagem, novos modelos são adicionados sequencialmente, buscando reduzir os erros cometidos pelos modelos anteriores.
+
+O algoritmo incorpora mecanismos de regularização e otimizações computacionais que permitem sua aplicação a diferentes problemas de classificação e regressão. Sua utilização em dados tabulares constitui uma referência importante para a comparação com outras abordagens de aprendizado de máquina.
+
+\subsubsection{TabPFN}
+
+O \textit{Tabular Prior-data Fitted Network} (TabPFN), apresentado por \citet{hollmann2025tabpfn}, é um modelo de fundação desenvolvido para tarefas de aprendizado supervisionado com dados tabulares.
+
+Diferentemente de algoritmos que precisam ajustar seus parâmetros desde o início para cada novo conjunto de dados, o TabPFN utiliza conhecimento adquirido durante um pré-treinamento realizado sobre tarefas sintéticas. Esse processo permite que o modelo realize inferências sobre novos conjuntos de dados sem exigir o treinamento convencional de todos os seus parâmetros.
+
+O TabPFN representa uma alternativa aos métodos tradicionais de classificação tabular, especialmente em problemas com conjuntos de dados relativamente pequenos. Sua arquitetura também permite investigar o uso de modelos preditivos como parte de estratégias de imputação de valores ausentes.
+
+\subsection{Aprendizado de Máquina Automatizado}
+\label{subsec:automl_theory}
+
+O aprendizado de máquina automatizado (\textit{Automated Machine Learning} -- AutoML) busca automatizar etapas do desenvolvimento de modelos preditivos, como a seleção de algoritmos, a otimização de hiperparâmetros e, dependendo da ferramenta, a preparação dos dados e a combinação de diferentes modelos.
+
+Essas ferramentas permitem avaliar diversas configurações de treinamento com menor necessidade de intervenção manual, embora seus resultados dependam das características dos dados e dos recursos computacionais disponíveis.
+
+\subsubsection{H2O AutoML}
+
+\citet{ledell2020h2o} apresentam o H2O AutoML, uma ferramenta que automatiza o treinamento e a avaliação de diferentes algoritmos de aprendizado de máquina.
+
+O sistema permite explorar múltiplos modelos, incluindo métodos baseados em árvores e combinações de classificadores, produzindo uma classificação dos modelos de acordo com métricas de desempenho.
+
+A ferramenta também oferece mecanismos para definir limites de tempo e recursos durante a busca por modelos, permitindo sua aplicação em diferentes configurações computacionais.
+
+\subsubsection{FLAML}
+
+O FLAML (\textit{Fast and Lightweight AutoML}), desenvolvido por \citet{wang2021flaml}, é uma biblioteca voltada à automação do aprendizado de máquina com atenção à eficiência computacional.
+
+Sua abordagem procura identificar configurações de modelos que apresentem bom desempenho, considerando os custos associados à avaliação de algoritmos e hiperparâmetros.
+
+Essa característica torna o FLAML relevante para experimentos nos quais o tempo de execução e os recursos disponíveis são fatores limitantes.
+
+\subsubsection{AutoGluon}
+
+O AutoGluon-Tabular, apresentado por \citet{erickson2020autogluon}, é uma ferramenta de AutoML voltada a problemas com dados estruturados.
+
+A biblioteca automatiza diferentes etapas do processo de modelagem e utiliza técnicas de combinação de modelos, incluindo \textit{bagging} e \textit{stacking}, para integrar previsões de diferentes algoritmos.
+
+A utilização dessas estratégias busca aproveitar as características complementares dos modelos treinados, oferecendo uma alternativa ao treinamento e à seleção manual de um único classificador.
+
+\subsection{Validação e Avaliação dos Modelos}
+\label{subsec:model_evaluation_theory}
+
+A avaliação de modelos supervisionados requer a utilização de dados que não tenham sido empregados no ajuste dos modelos. Essa separação permite estimar sua capacidade de generalização para observações não utilizadas durante o treinamento.
+
+\citet{kohavi1995crossvalidation} apresenta uma análise de métodos de validação, incluindo validação cruzada e técnicas de reamostragem, destacando sua importância na estimativa de desempenho e na seleção de modelos.
+
+Em problemas de classificação binária, uma das métricas utilizadas é a acurácia (\textit{accuracy}), definida como a proporção de previsões corretas em relação ao número total de observações avaliadas:
+
+\begin{equation}
+    Accuracy = \frac{TP + TN}{TP + TN + FP + FN}
+    \label{eq:accuracy}
+\end{equation}
+
+em que $TP$ representa os verdadeiros positivos, $TN$ os verdadeiros negativos, $FP$ os falsos positivos e $FN$ os falsos negativos.
+
+Outro aspecto importante é a prevenção do vazamento de dados (\textit{data leakage}), que ocorre quando informações que não deveriam estar disponíveis durante o treinamento influenciam o desenvolvimento ou a avaliação do modelo.
+
+\citet{kapoor2023leakage} discutem os efeitos desse problema sobre a reprodutibilidade de estudos baseados em aprendizado de máquina, destacando como procedimentos inadequados podem produzir estimativas excessivamente otimistas de desempenho.
+
+Assim, procedimentos de pré-processamento que dependem do ajuste de parâmetros a partir dos dados, incluindo determinadas estratégias de imputação, devem respeitar a separação entre treinamento e validação. Esse cuidado é necessário para que os resultados obtidos representem uma avaliação confiável das abordagens investigadas.
+
+
+\section{Metodologia}
+\label{sec:methodology}
+
+A metodologia adotada neste trabalho compreende a preparação dos dados, a engenharia de atributos, o tratamento de valores ausentes e o treinamento de diferentes modelos de classificação. Foram investigadas abordagens que utilizam os dados originais, dados parcialmente tratados e conjuntos submetidos a estratégias de imputação.
+
+Os experimentos foram desenvolvidos de maneira incremental, permitindo investigar os efeitos das transformações realizadas e comparar diferentes configurações de treinamento. As etapas são descritas a seguir.
+
+\subsection{Preparação e Engenharia de Atributos}
+\label{subsec:feature_engineering}
+
+Inicialmente, os conjuntos de treinamento e teste foram carregados e reunidos em uma estrutura comum para determinadas operações de engenharia de atributos. Uma variável auxiliar, denominada \texttt{\_origin}, foi utilizada para identificar a origem dos registros e permitir a posterior separação dos conjuntos.
+
+A engenharia de atributos teve como objetivo extrair informações adicionais das variáveis originais, explorando características relacionadas aos grupos de viagem, possíveis vínculos familiares, localização das cabines e gastos com serviços.
+
+\subsubsection{Identificação de Grupos de Viagem}
+
+O identificador \texttt{PassengerId} segue o formato \texttt{gggg\_pp}, em que \texttt{gggg} representa o grupo de viagem e \texttt{pp} identifica a posição do passageiro dentro desse grupo.
+
+Esse identificador foi separado em duas variáveis, denominadas \texttt{GroupId} e \texttt{GroupPosition}. A partir do agrupamento dos passageiros, foram construídos atributos adicionais:
+
+\begin{itemize}
+    \item \textbf{GroupSize}: quantidade de passageiros pertencentes ao mesmo grupo de viagem;
+
+    \item \textbf{IsAlone}: indicador booleano que identifica passageiros cujo grupo contém apenas um integrante;
+
+    \item \textbf{GroupMeanAge}: média das idades conhecidas dos integrantes do grupo.
+\end{itemize}
+
+Quando nenhum integrante de um grupo possui idade registrada, a média permanece indefinida, sendo representada por um valor ausente.
+
+Essas transformações permitem representar características coletivas dos passageiros, complementando as informações individuais disponibilizadas originalmente.
+
+\subsubsection{Identificação de Possíveis Famílias}
+
+A variável \texttt{Name} foi separada em nome e sobrenome, possibilitando a identificação de passageiros que compartilham o mesmo sobrenome.
+
+Para estimar possíveis relações familiares, foram considerados pertencentes a uma mesma família presumida os passageiros que compartilham sobrenome e grupo de viagem.
+
+A variável \texttt{FamilyId} foi construída pela combinação dessas duas informações. Também foram calculados atributos como:
+
+\begin{itemize}
+    \item \textbf{SurnameSize}: quantidade de passageiros com o mesmo sobrenome;
+
+    \item \textbf{SurnameGroupSize}: quantidade de passageiros que compartilham sobrenome e grupo de viagem;
+
+    \item \textbf{FamilyMeanAge}: média das idades conhecidas dos integrantes da família presumida.
+\end{itemize}
+
+Essa abordagem constitui uma aproximação de parentesco, uma vez que o conjunto de dados não fornece informações explícitas sobre relações familiares. Assim, os agrupamentos representam uma hipótese utilizada na construção dos atributos.
+
+\subsubsection{Separação das Informações de Cabine}
+
+A variável \texttt{Cabin} apresenta informações estruturadas no formato \texttt{deck/num/side}, representando, respectivamente, o convés, o número da cabine e o lado da espaçonave.
+
+Essa informação foi dividida em três atributos: \texttt{RoomDeck}, \texttt{RoomNumber} e \texttt{RoomSideIsStarboard}.
+
+A separação permite que os modelos utilizem individualmente as características de localização, sem depender da representação textual completa da cabine.
+
+\subsubsection{Agregação dos Gastos}
+
+As variáveis \texttt{RoomService}, \texttt{FoodCourt}, \texttt{ShoppingMall}, \texttt{Spa} e \texttt{VRDeck} representam os valores gastos pelos passageiros em diferentes serviços da espaçonave.
+
+Esses valores foram agregados na variável \texttt{PersonalExpenses}, definida como:
+
+\begin{equation}
+    E_i = \sum_{j=1}^{5} \tilde{x}_{ij}
+    \label{eq:personal_expenses}
+\end{equation}
+
+\noindent em que $E_i$ representa a soma dos gastos conhecidos do passageiro $i$ e $\tilde{x}_{ij}$ corresponde ao gasto registrado na categoria $j$, considerando zero quando o valor original está ausente.
+
+Para preservar a informação sobre registros incompletos, foi criado o atributo booleano \texttt{HasUnknownExpenses}, que indica a existência de pelo menos um gasto ausente.
+
+Também foram calculados gastos agregados para grupos de viagem e famílias presumidas, representados por atributos como \texttt{GroupExpenses} e \texttt{FamilyExpenses}.
+
+Indicadores adicionais, como \texttt{HasGroupUnknownExpenses}, permitem identificar grupos que possuem integrantes com despesas desconhecidas.
+
+Cabe destacar que os valores agregados representam a soma das despesas conhecidas, não necessariamente o gasto total efetivo, pois registros ausentes podem corresponder a despesas não observadas.
+
+\subsection{Tratamento dos Valores Ausentes}
+\label{subsec:missing_values_methodology}
+
+Foram investigadas diferentes estratégias para lidar com os valores ausentes presentes no conjunto de dados. Os experimentos consideraram abordagens que preservam os valores originais, removem registros incompletos ou estimam os valores desconhecidos por meio de modelos preditivos.
+
+\subsubsection{Preservação e Remoção de Registros}
+
+A primeira abordagem consiste na utilização dos dados sem imputação, preservando os valores ausentes quando o algoritmo utilizado oferece suporte a esse tipo de entrada.
+
+Uma segunda estratégia consiste na remoção dos registros incompletos do conjunto de treinamento, por meio da operação \texttt{dropna()}, permitindo investigar o desempenho de modelos treinados apenas com observações completas.
+
+Essa abordagem reduz a quantidade de exemplos disponíveis e pode alterar a distribuição das características utilizadas para treinamento e validação.
+
+\subsubsection{Preenchimento Baseado em Grupos}
+
+Outra estratégia investigada utiliza informações compartilhadas entre passageiros pertencentes ao mesmo grupo de viagem.
+
+Para a variável \texttt{VIP}, foram analisados os valores conhecidos dos integrantes de cada grupo. Quando todos os registros conhecidos apresentavam a mesma condição, os valores ausentes eram preenchidos com essa condição. No código histórico, grupos sem nenhum valor conhecido também podem ser classificados como uniformes; esse caso requer tratamento específico em uma implementação revisada.
+
+Procedimento semelhante foi aplicado às informações de cabine. Para cada componente da cabine, quando os valores conhecidos entre os integrantes do grupo eram coincidentes, esse valor era utilizado para preencher os registros ausentes.
+
+A Figura~\ref{fig:group_room_deck} mostra a predominância de grupos com um único valor conhecido para o convés. A categoria `Different` também inclui grupos sem convés conhecido; por isso, a figura ilustra o critério de preenchimento, sem medir isoladamente sua confiabilidade.
+
+\begin{figure}[ht]
+    \centering
+    \caption{Distribuição dos grupos de viagem segundo os valores conhecidos do convés da cabine nos dados reunidos de treino e teste. `Same` indica um único valor conhecido; `Different` inclui nenhum ou mais de um valor conhecido.}
+    \includegraphics[width=0.85\columnwidth]{figuras/group_room_deck_distribution.png}
+	\\
+	\small {Fonte: experimento da semana 8.}
+    \label{fig:group_room_deck}
+\end{figure}
+
+Essa estratégia utiliza relações entre passageiros de um mesmo grupo, sem exigir o treinamento de um modelo preditivo específico para a imputação.
+
+\subsubsection{Imputação Baseada em TabPFN}
+
+Também foi implementada uma estratégia de imputação baseada no modelo TabPFN~\citep{hollmann2025tabpfn}, por meio de uma classe denominada \texttt{TabPFNImputer}.
+
+O procedimento utiliza modelos distintos de acordo com o tipo da variável: \texttt{TabPFNClassifier} para atributos categóricos e \texttt{TabPFNRegressor} para atributos numéricos.
+
+Para cada variável com dados ausentes, são selecionados registros do conjunto de treinamento que possuem valores conhecidos para o atributo em questão. Esses registros são utilizados para ajustar o modelo responsável por estimar os valores desconhecidos.
+
+Após o ajuste, o imputador é aplicado aos registros incompletos dos conjuntos de treinamento e teste.
+
+Entre as variáveis consideradas para imputação numérica estão idade, número da cabine e gastos com serviços. Para os atributos categóricos, foram consideradas características como planeta de origem, destino, estado de animação suspensa e condição VIP.
+
+Os atributos identificadores de grupos e famílias, assim como a variável alvo \texttt{Transported}, foram excluídos das entradas utilizadas pelos imputadores.
+
+Nos experimentos históricos, a imputação foi realizada antes de determinadas divisões de treinamento e validação. Essa característica é considerada na interpretação dos resultados, pois pode permitir influência indireta das observações de validação sobre o pré-processamento.
+
+\subsection{Modelos de Classificação}
+\label{subsec:classification_methodology}
+
+Foram avaliadas diferentes configurações do TabPFN e ferramentas de aprendizado de máquina automatizado, incluindo H2O AutoML, FLAML e AutoGluon.
+
+\subsubsection{TabPFN}
+
+O TabPFN foi utilizado como um dos principais classificadores investigados. Os experimentos incluíram diferentes representações dos dados, considerando atributos originais, engenharia de atributos, remoção de registros incompletos e imputação.
+
+Também foi realizada uma investigação do parâmetro \texttt{n\_estimators}, utilizando as configurações $2$, $4$, $6$ e $8$.
+
+Para cada configuração, foram registrados o tempo de treinamento e a acurácia obtida no conjunto de validação, permitindo selecionar a configuração com melhor desempenho local no experimento correspondente.
+
+Posteriormente, foram realizados treinamentos utilizando uma divisão entre treinamento e validação, além de configurações que empregaram todos os registros rotulados disponíveis para gerar submissões.
+
+\subsubsection{H2O AutoML}
+
+O H2O AutoML~\citep{ledell2020h2o} foi utilizado para automatizar o treinamento e a seleção de diferentes algoritmos de classificação.
+
+A configuração experimental definiu um limite de 20 modelos, semente aleatória igual a 42 e validação cruzada interna com cinco partições.
+
+Os modelos foram avaliados utilizando as métricas e classificações produzidas pela ferramenta, e o modelo selecionado foi utilizado para gerar previsões sobre o conjunto de teste.
+
+\subsubsection{FLAML}
+
+O FLAML~\citep{wang2021flaml} foi utilizado como alternativa de AutoML voltada à busca eficiente de configurações de aprendizado de máquina.
+
+Os experimentos empregaram a tarefa de classificação e registraram informações como algoritmo selecionado, configuração de hiperparâmetros, função de perda e histórico das avaliações.
+
+Esses registros permitem analisar o processo de seleção automatizada e identificar as configurações encontradas durante a busca.
+
+\subsubsection{AutoGluon}
+
+O AutoGluon-Tabular~\citep{erickson2020autogluon} foi utilizado para avaliar diferentes configurações de treinamento automatizado.
+
+Foram investigados os perfis \texttt{best\_quality} e \texttt{extreme\_quality}, com limites de execução de 600 e 1.800 segundos.
+
+Além das configurações de treinamento, foram consideradas diferentes representações do conjunto de dados, incluindo atributos derivados de grupos e versões submetidas à imputação.
+
+A ferramenta foi configurada para problemas de classificação binária, utilizando a acurácia como métrica de avaliação.
+
+\subsection{Protocolo de Avaliação}
+\label{subsec:evaluation_methodology}
+
+A avaliação dos modelos foi realizada por meio de duas abordagens: validação local e submissões à plataforma Kaggle.
+
+Nos experimentos com divisão simples, foi utilizado o procedimento \texttt{train\_test\_split} da biblioteca Scikit-learn~\citep{pedregosa2011sklearn}, com 80\% dos registros destinados ao treinamento e 20\% à validação, empregando a semente aleatória 42.
+
+A principal métrica utilizada foi a acurácia, conforme definida na Equação~\ref{eq:accuracy}.
+
+Entretanto, os experimentos históricos não utilizaram necessariamente partições idênticas. Em algumas configurações, a remoção de valores ausentes ocorreu antes da divisão dos dados, alterando o conjunto de registros disponíveis para avaliação.
+
+Dessa forma, os resultados locais dessas configurações devem ser interpretados considerando suas diferenças metodológicas, não constituindo comparações inteiramente controladas.
+
+As submissões ao Kaggle foram realizadas mediante a geração de arquivos contendo os identificadores dos passageiros e as previsões booleanas da variável \texttt{Transported}.
+
+As pontuações públicas da competição foram registradas separadamente das métricas locais, uma vez que representam avaliações sobre conjuntos de observações distintos.
+
+\subsection{Ambiente Computacional e Reprodutibilidade}
+\label{subsec:computational_environment}
+
+Os experimentos foram inicialmente desenvolvidos em um computador pessoal equipado com gráficos integrados Intel Iris Xe, sem suporte à plataforma CUDA da NVIDIA.
+
+Posteriormente, parte dos experimentos foi transferida para o ambiente Google Colab, com disponibilidade de uma GPU NVIDIA T4.
+
+Essa mudança ampliou os recursos computacionais disponíveis para a execução de bibliotecas e algoritmos compatíveis com aceleração por GPU.
+
+Para facilitar o acompanhamento dos experimentos, foram desenvolvidas rotinas de armazenamento de conjuntos de dados intermediários, previsões e arquivos de submissão.
+
+Os dados processados foram exportados em arquivos CSV, permitindo registrar diferentes etapas do pré-processamento, incluindo a separação das informações de cabine, preenchimentos baseados em grupos e imputação por modelos preditivos.
+
+Também foram registradas informações sobre as submissões realizadas, incluindo identificação do experimento, arquivo correspondente e pontuação retornada pelo Kaggle.
+
+Esses procedimentos contribuem para a rastreabilidade das configurações avaliadas e para a documentação dos resultados.
+
+
+\section{Experimentos e Resultados}
+\label{sec:experiments}
+
+Os experimentos realizados tiveram como objetivo investigar o desempenho de diferentes estratégias de preparação dos dados e algoritmos de classificação aplicados à competição Spaceship Titanic.
+
+Foram avaliadas configurações do TabPFN, incluindo variações no número de estimadores e no tratamento de valores ausentes, além de ferramentas de aprendizado de máquina automatizado, como H2O AutoML, FLAML e AutoGluon.
+
+Os resultados foram analisados considerando duas fontes de avaliação: a acurácia obtida nos conjuntos de validação local e a pontuação pública retornada pela plataforma Kaggle.
+
+\subsection{Experimentos com TabPFN}
+\label{subsec:tabpfn_results}
+
+Os primeiros experimentos concentraram-se na utilização do TabPFN com diferentes representações dos dados. Inicialmente, foram avaliados modelos que preservavam os valores ausentes, seguidos por configurações com engenharia de atributos, preenchimento baseado em grupos e imputação por aprendizado de máquina.
+
+Também foi investigada a influência do parâmetro \texttt{n\_estimators}, considerando os valores $2$, $4$, $6$ e $8$. Nos registros de experimentação, a configuração com dois estimadores apresentou acurácia local de 0,82404 e pontuação de $0,81458$ no Kaggle.
+
+A Tabela~\ref{tab:tabpfn_local} apresenta resultados locais registrados para algumas das configurações avaliadas.
+
+\begin{table}[ht]
+	\centering
+	\caption{Resultados históricos de validação local com TabPFN}
+	\label{tab:tabpfn_local}
+	\small
+	\begin{tabular}{|p{5.1cm}|c|}
+		\hline
+		\textbf{Configuração} & \textbf{Acurácia} \\ \hline
+		Engenharia de atributos, sem imputação & $0,81890$ \\ \hline
+		Dois estimadores, sem imputação & $0,82404$ \\ \hline
+		Preenchimento por grupos & $0,81600$ \\ \hline
+		Remoção de registros incompletos &  $0,80650$ \\ \hline
+		Imputação por aprendizado de máquina &  $0,80620$ \\ \hline
+	\end{tabular}
+\end{table}
+
+Entre os experimentos apresentados, o maior resultado de validação local registrado foi de $0,82404$, obtido com dois estimadores e preservação dos valores ausentes.
+
+Entretanto, os experimentos não utilizaram necessariamente as mesmas observações de validação. Em particular, a remoção de registros incompletos alterou a quantidade e a composição dos dados disponíveis.
+
+Consequentemente, as diferenças observadas devem ser interpretadas como resultados exploratórios, e não como estimativas controladas do efeito individual de cada estratégia.
+
+\subsection{Resultados das Submissões ao Kaggle}
+\label{subsec:kaggle_results}
+
+Para avaliar as previsões sobre dados não rotulados, foram realizadas submissões à plataforma Kaggle. O histórico consolidado contém 18 submissões com pontuações públicas disponíveis.
+
+A Tabela~\ref{tab:kaggle_tabpfn} apresenta os resultados registrados para as principais configurações do TabPFN.
+
+\begin{table}[ht]
+	\centering
+	\caption{Pontuações públicas das submissões com TabPFN}
+	\label{tab:kaggle_tabpfn}
+	\small
+	\begin{tabular}{|p{5.2cm}|c|}
+		\hline
+		\textbf{Experimento} &
+		\textbf{Kaggle} \\ \hline
+		Sem tratamento adicional (Untouched) & \textbf{0,81552} \\ \hline
+		Untouched Best Score & $0,81482$ \\ \hline
+		Remoção de valores ausentes & $0,81388$ \\ \hline
+		Preenchimento de VIP e cabine por grupos & $0,81342$ \\ \hline
+		Imputação e submissão final & $0,81248$ \\ \hline
+		Treinamento com todos os dados rotulados & $0,80967$ \\ \hline
+	\end{tabular}
+\end{table}
+
+O maior resultado registrado foi de $0,81552$, obtido com uma configuração identificada no
+histórico como \textit{TabPFN - Untouched}. Esse valor permaneceu superior aos resultados
+das demais submissões analisadas.
+
+As configurações com remoção de valores ausentes, preenchimento baseado em grupos e imputação por aprendizado de máquina apresentaram pontuações inferiores à melhor submissão registrada.
+
+Esses resultados indicam que a adição de etapas de pré-processamento não resultou necessariamente em melhoria do desempenho preditivo no conjunto avaliado pelo Kaggle.
+
+Entretanto, as configurações também apresentaram diferenças de treinamento e preparação dos dados, não sendo possível atribuir as variações de pontuação exclusivamente às estratégias de imputação.
+
+\subsection{Experimentos com AutoML}
+\label{subsec:automl_results}
+
+Além dos experimentos com TabPFN, foram investigadas três ferramentas de aprendizado de máquina automatizado: H2O AutoML, FLAML e AutoGluon.
+
+Essas ferramentas permitem explorar diferentes algoritmos e configurações de treinamento, incluindo métodos baseados em árvores e combinações de modelos.
+
+A Tabela~\ref{tab:automl_results} apresenta as pontuações públicas registradas para diferentes configurações dessas ferramentas.
+
+\begin{table}[ht]
+\centering
+	\caption{Resultados públicos das ferramentas de AutoML}
+	\label{tab:automl_results}
+	\small
+	\begin{tabular}{|p{5.2cm}|c|}
+		\hline
+		\textbf{Experimento} & \textbf{Kaggle} \\ \hline
+		AutoGluon com imputação, alvo numérico & \textbf{0,80617} \\ \hline
+		AutoGluon com atributos adicionais & $0,80476$ \\ \hline
+		AutoGluon com imputação, alvo booleano & $0,80360$ \\ \hline
+		H2O AutoML, modelo líder & $0,80266$ \\ \hline
+		AutoGluon, divisão original & $0,79869$ \\ \hline
+		H2O AutoML, ensemble com dados originais & $0,79448$ \\ \hline
+		FLAML, modelo XGBoost & $0,78302$ \\ \hline
+	\end{tabular}
+\end{table}
+
+Entre as configurações apresentadas, o AutoGluon com dados imputados e representação numérica da variável alvo obteve a maior pontuação pública, de $0,80617$.
+
+O H2O AutoML apresentou pontuação de $0,80266$ em sua configuração identificada como modelo líder, enquanto a submissão do FLAML baseada em XGBoost registrou $0,78302$.
+
+Embora essas ferramentas automatizem a seleção e o treinamento dos modelos, nenhuma das configurações registradas superou a melhor pontuação obtida com TabPFN.
+
+Deve-se observar que os experimentos utilizaram diferentes versões dos dados e configurações de treinamento. Dessa forma, esses resultados caracterizam o desempenho das configurações efetivamente avaliadas, não uma comparação definitiva entre os algoritmos.
+
+\subsection{Variações de Configuração do AutoGluon}
+\label{subsec:autogluon_variations}
+
+Foram realizados experimentos adicionais com AutoGluon, buscando investigar os efeitos da qualidade de treinamento e do tempo computacional disponibilizado.
+
+Foram considerados os perfis \texttt{best\_quality} e \texttt{extreme\_quality}, com limites de $600$ e $1.800$ segundos, 10 e 30 minutos respectivamente.
+
+Os resultados dessas submissões são apresentados na Tabela~\ref{tab:autogluon_presets}.
+
+\begin{table}[ht]
+\centering
+	\caption{Pontuações públicas do AutoGluon com diferentes configurações}
+	\label{tab:autogluon_presets}
+	\small
+	\begin{tabular}{|l|r|c|}
+		\hline
+		\textbf{Configuração} & \textbf{Limite (s)} & \textbf{Kaggle} \\ \hline
+		best\_quality & $600$ & $0,79798$ \\ \hline
+		best\_quality & $1800$ & $0,79798$ \\ \hline
+		extreme\_quality & $600$ & $0,79798$ \\ \hline
+		extreme\_quality & $1800$ & $0,79354$ \\ \hline
+	\end{tabular}
+\end{table}
+
+As configurações com limite de $600$ segundos apresentaram a mesma pontuação pública de $0,79798$, independentemente do perfil utilizado.
+
+O aumento do limite para $1.800$ segundos não resultou em melhoria nas submissões registradas. Enquanto o perfil \texttt{best\_quality} manteve a pontuação de $0,79798$, o perfil \texttt{extreme\_quality} apresentou $0,79354$.
+
+Esses resultados mostram que, nas configurações testadas, a ampliação do orçamento computacional não produziu melhoria observável na pontuação pública.
+
+Entretanto, essa observação não implica que tempos maiores de treinamento sejam, de modo geral, prejudiciais ao desempenho.
+
+\subsection{Análise Comparativa}
+\label{subsec:comparative_analysis}
+
+Considerando as submissões registradas, a maior pontuação pública foi obtida por uma configuração do TabPFN, com acurácia de $0,81552$.
+
+Entre as ferramentas de AutoML, a melhor pontuação registrada foi de $0,80617$, obtida com AutoGluon. A diferença absoluta entre esses resultados foi de $0,00935$, equivalente a $0,935$ ponto percentual.
+
+A análise dos experimentos permite destacar três observações.
+
+Primeiramente, a preservação de valores ausentes mostrou-se uma alternativa viável nas configurações do TabPFN investigadas. Algumas estratégias mais elaboradas de imputação não produziram pontuações públicas superiores à melhor configuração registrada.
+
+Em segundo lugar, o emprego de ferramentas AutoML não garantiu a obtenção de resultados superiores aos modelos configurados diretamente. Embora essas ferramentas ofereçam recursos de seleção de algoritmos e otimização de hiperparâmetros, seu desempenho depende das configurações e dos dados utilizados.
+
+Por fim, os experimentos com diferentes limites de execução do AutoGluon demonstraram que maior orçamento computacional não implicou necessariamente maior acurácia pública.
+
+Essas observações são restritas às configurações executadas e às pontuações registradas. Para uma comparação mais controlada, seria necessário utilizar partições idênticas de treinamento e validação, além de assegurar que o ajuste dos procedimentos de imputação não utilize informações reservadas à avaliação.
+
+\subsection{Limitações Experimentais}
+\label{subsec:experimental_limitations}
+
+Os experimentos foram desenvolvidos de forma incremental, com modificações sucessivas nas estratégias de pré-processamento e nas configurações dos modelos.
+
+Como consequência, parte dos resultados históricos foi obtida com conjuntos de validação diferentes, limitando a comparação direta das acurácias locais.
+
+Outra limitação refere-se à ordem de execução de determinados procedimentos de imputação. Em algumas configurações, os dados foram imputados antes da separação para validação, o que pode introduzir vazamento de informações e comprometer a confiabilidade das métricas locais.
+
+O tratamento histórico de grupos sem valores conhecidos de \texttt{VIP} também requer revisão, pois pode classificá-los indevidamente como uniformes. Além disso, as representações e os procedimentos de pré-processamento variaram entre os modelos.
+
+Além disso, as pontuações públicas do Kaggle correspondem à avaliação em uma parcela do conjunto de teste oculto. Portanto, esses resultados não devem ser interpretados como uma medida exata do desempenho sobre a totalidade dos dados.
+
+Apesar dessas limitações, os experimentos permitiram documentar o comportamento de diferentes abordagens e identificar configurações promissoras para avaliações posteriores com maior controle metodológico.
+
+\section{Conclusão}
+\label{sec:conclusion}
+
+Este trabalho investigou técnicas de pré-processamento, imputação e classificação para a competição Spaceship Titanic. Entre as 18 submissões pontuadas no histórico analisado, a maior pontuação pública foi $0,81552$, obtida com uma configuração do TabPFN que preservou valores ausentes. Entre as ferramentas de AutoML avaliadas, a melhor pontuação registrada foi $0,80617$, com AutoGluon. Esses números descrevem configurações específicas e não estabelecem superioridade geral entre algoritmos.
+
+Nas configurações examinadas, a imputação mais elaborada e o aumento do orçamento computacional não produziram melhorias consistentes nas pontuações públicas. A interpretação desses resultados é limitada por diferenças nas partições de validação, nas representações dos dados e no pré-processamento, bem como pela possibilidade de vazamento em etapas executadas antes da divisão dos dados. As pontuações públicas do Kaggle refletem apenas uma parcela do conjunto de teste oculto.
+
+Como trabalhos futuros, propõe-se padronizar as partições e as transformações usadas na avaliação, ajustar imputadores apenas com dados de treinamento e investigar novas configurações das abordagens mais promissoras. Quando viável computacionalmente, a validação cruzada poderá oferecer uma comparação mais estável dos resultados locais.
+
+\bibliographystyle{sbc}
+\bibliography{referencias_spaceship_titanic}
+
+\end{document}
